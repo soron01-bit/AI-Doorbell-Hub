@@ -303,10 +303,23 @@ h1 {
     margin: 0 auto;
 }
 
-.video-container img {
+.video-container img,
+.video-container canvas {
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+
+.sr-video {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.hidden {
+    display: none !important;
 }
 
 .video-placeholder {

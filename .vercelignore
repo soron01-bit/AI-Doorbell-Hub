@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+app.py
+config.py
+face_engine.py
+settings.json
+models/
+templates/
+README.md
+.git/
+.vscode/
+.idea/
+

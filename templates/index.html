@@ -10,6 +10,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Main Style Sheet -->
     <link rel="stylesheet" href="/static/css/style.css">
+    <!-- Browser Face Detection & Recognition (used when deployed statically on Vercel) -->
+    <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
 </head>
 <body>
     <!-- Background Elements -->
@@ -71,14 +73,16 @@
                         <div class="live-tag">LIVE</div>
                     </div>
                     <div class="video-container">
-                        <img id="video-feed" src="/video_feed" alt="Video Stream Loading...">
+                        <img id="video-feed" src="" alt="Video Stream Loading..." class="hidden">
+                        <video id="webcam-video" autoplay playsinline muted class="sr-video"></video>
+                        <canvas id="overlay-canvas" class="hidden"></canvas>
                         <div id="video-placeholder" class="video-placeholder hidden">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                                 <path d="M23 7l-7 5 7 5V7z" stroke-linecap="round" stroke-linejoin="round"/>
                                 <rect x="1" y="5" width="15" height="14" rx="2" ry="2" stroke-linecap="round" stroke-linejoin="round"/>
                             </svg>
-                            <p>Camera Stream Disconnected</p>
-                            <span>Verify your camera source settings</span>
+                            <p id="placeholder-title">Camera Stream Disconnected</p>
+                            <span id="placeholder-subtitle">Verify your camera source settings</span>
                         </div>
                     </div>
                     <div class="video-controls">
@@ -112,7 +116,7 @@
                                     <option value="ip">Custom IP Camera</option>
                                 </select>
                             </div>
-                            <span class="help-text">Input <b>0</b> for laptop webcam, or your phone's stream URL (e.g. <code>http://192.168.1.5:8080/video</code>).</span>
+                            <span id="camera-help-text" class="help-text">Input <b>0</b> for laptop webcam, or your phone's stream URL (e.g. <code>http://192.168.1.5:8080/video</code>).</span>
                         </div>
 
                         <div class="form-row">
