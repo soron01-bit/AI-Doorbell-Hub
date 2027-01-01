@@ -1,8 +1,11 @@
 __pycache__/
 *.pyc
+.env
+.env.example
 app.py
 config.py
 face_engine.py
+supabase_store.py
 settings.json
 models/
 templates/
@@ -10,4 +13,3 @@ README.md
 .git/
 .vscode/
 .idea/
-

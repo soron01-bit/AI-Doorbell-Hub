@@ -1,60 +1,98 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Smart Doorbell Control Panel</title>
-    <!-- Google Fonts -->
+    <title>AI Doorbell Hub — Smart Security Control</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Main Style Sheet -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/css/style.css">
     <!-- Browser Face Detection & Recognition (used when deployed statically on Vercel) -->
     <script defer src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
 </head>
 <body>
-    <!-- Background Elements -->
+    <!-- Ambient Background -->
     <div class="blob blob-1"></div>
     <div class="blob blob-2"></div>
-    
-    <!-- Autoplay Interactivity Overlay -->
+
+    <!-- Startup Audio & Camera Unlock Overlay -->
     <div id="audio-overlay" class="overlay active">
         <div class="overlay-card">
             <div class="bell-glow-container">
-                <svg class="icon-bell-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <svg class="icon-bell-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
                     <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
             </div>
+            <span class="overlay-pill">AI Security Hub</span>
             <h2>Smart Doorbell System</h2>
-            <p>Please click the button below to start the camera and activate the monitoring system.</p>
-            <button id="btn-initialize" class="btn btn-primary">Start System & Camera</button>
+            <p>Activate real-time face recognition, unique photo-code matching against Supabase, and instant alerts.</p>
+            <button id="btn-initialize" class="btn btn-primary btn-lg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                </svg>
+                Start System &amp; Camera
+            </button>
         </div>
     </div>
 
-    <!-- Main Container -->
+    <!-- Toast Notification Stack -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Custom Confirmation Modal -->
+    <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="modal-card glass">
+            <h3 id="confirm-title">Confirm Action</h3>
+            <p id="confirm-message">Are you sure you want to proceed?</p>
+            <div class="modal-actions">
+                <button type="button" id="confirm-cancel" class="btn btn-secondary">Cancel</button>
+                <button type="button" id="confirm-ok" class="btn btn-danger">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Dashboard -->
     <div class="container">
-        <!-- Header -->
         <header>
             <div class="logo-area">
                 <div class="logo-icon">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/>
                         <path d="M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12z" stroke-linecap="round"/>
-                        <circle cx="12" cy="12" r="1" fill="currentColor"/>
+                        <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
                     </svg>
                 </div>
                 <div>
-                    <h1>AI Doorbell Hub</h1>
-                    <p class="subtitle">Secure Face Recognition CCTV Portal</p>
+                    <div class="title-row">
+                        <h1>AI Doorbell Hub</h1>
+                        <span id="engine-badge" class="engine-badge">Initializing</span>
+                        <span id="db-badge" class="db-badge" title="Database connection status">Checking DB...</span>
+                    </div>
+                    <p class="subtitle">Real-Time Face Recognition, Photo-Code Identity &amp; Match Justification</p>
                 </div>
             </div>
             <div class="system-status">
-                <div class="status-badge">
+                <div class="status-badge disconnected">
                     <span class="pulse-indicator"></span>
-                    <span id="status-text">Monitoring Active</span>
+                    <span id="status-text">Standby</span>
                 </div>
-                <button id="btn-manual-bell" class="btn btn-icon-only" title="Test Doorbell Sound">
+                <button id="btn-theme-toggle" class="btn-icon-only" title="Toggle Light / Dark Theme" aria-label="Toggle Theme">
+                    <svg id="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <svg id="theme-icon-sun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="5"/>
+                        <line x1="12" y1="1" x2="12" y2="3"/>
+                        <line x1="12" y1="21" x2="12" y2="23"/>
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+                        <line x1="1" y1="12" x2="3" y2="12"/>
+                        <line x1="21" y1="12" x2="23" y2="12"/>
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+                    </svg>
+                </button>
+                <button id="btn-manual-bell" class="btn-icon-only" title="Test Doorbell Sound" aria-label="Test Doorbell Sound">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
@@ -62,31 +100,112 @@
             </div>
         </header>
 
-        <!-- Grid Layout -->
+        <!-- Telemetry Overview Strip -->
+        <section class="stats-grid" aria-label="System Overview">
+            <div class="stat-card glass">
+                <div class="stat-icon stat-icon-primary">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                        <circle cx="9" cy="7" r="4"/>
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                    </svg>
+                </div>
+                <div class="stat-meta">
+                    <span class="stat-label">Registered Codes</span>
+                    <strong id="stat-members" class="stat-value">0</strong>
+                </div>
+            </div>
+            <div class="stat-card glass">
+                <div class="stat-icon stat-icon-success">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                        <polyline points="22 4 12 14.01 9 11.01"/>
+                    </svg>
+                </div>
+                <div class="stat-meta">
+                    <span class="stat-label">Verified Matches</span>
+                    <strong id="stat-family" class="stat-value">0</strong>
+                </div>
+            </div>
+            <div class="stat-card glass">
+                <div class="stat-icon stat-icon-danger">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                        <line x1="12" y1="9" x2="12" y2="13"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <div class="stat-meta">
+                    <span class="stat-label">Unknown Alerts</span>
+                    <strong id="stat-unknown" class="stat-value">0</strong>
+                </div>
+            </div>
+            <div class="stat-card glass">
+                <div class="stat-icon stat-icon-info">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                    </svg>
+                </div>
+                <div class="stat-meta">
+                    <span class="stat-label">Total Events</span>
+                    <strong id="stat-events" class="stat-value">0</strong>
+                </div>
+            </div>
+        </section>
+
+        <!-- Main Workspace Grid -->
         <div class="dashboard-grid">
-            <!-- Left Side: Live Feed & Source Controls -->
+            <!-- Left Column: Live Feed & Configuration -->
             <section class="panel-left">
-                <!-- Video Card -->
-                <div class="card card-video glass">
+                <div id="video-card" class="card card-video glass">
                     <div class="card-header">
-                        <h2>Live CCTV Stream</h2>
-                        <div class="live-tag">LIVE</div>
+                        <div class="card-title-group">
+                            <h2>Live CCTV Stream</h2>
+                            <span id="live-tag" class="live-tag standby">STANDBY</span>
+                        </div>
+                        <div class="video-quick-actions">
+                            <button type="button" id="btn-quick-capture" class="btn-chip" title="Capture Live Frame for Supabase Registration">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                                    <circle cx="12" cy="13" r="4"/>
+                                </svg>
+                                Capture Face
+                            </button>
+                            <button type="button" id="btn-fullscreen" class="btn-chip" title="Toggle Fullscreen">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                                    <polyline points="15 3 21 3 21 9"/>
+                                    <polyline points="9 21 3 21 3 15"/>
+                                    <line x1="21" y1="3" x2="14" y2="10"/>
+                                    <line x1="3" y1="21" x2="10" y2="14"/>
+                                </svg>
+                                Fullscreen
+                            </button>
+                        </div>
                     </div>
                     <div class="video-container">
                         <img id="video-feed" src="" alt="Video Stream Loading..." class="hidden">
                         <video id="webcam-video" autoplay playsinline muted class="sr-video"></video>
                         <canvas id="overlay-canvas" class="hidden"></canvas>
-                        <div id="video-placeholder" class="video-placeholder hidden">
+                        <div id="video-placeholder" class="video-placeholder">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                                 <path d="M23 7l-7 5 7 5V7z" stroke-linecap="round" stroke-linejoin="round"/>
                                 <rect x="1" y="5" width="15" height="14" rx="2" ry="2" stroke-linecap="round" stroke-linejoin="round"/>
                             </svg>
                             <p id="placeholder-title">Camera Stream Disconnected</p>
-                            <span id="placeholder-subtitle">Verify your camera source settings</span>
+                            <span id="placeholder-subtitle">Click Start System &amp; Camera to begin monitoring</span>
                         </div>
                     </div>
                     <div class="video-controls">
-                        <button id="btn-toggle-camera" class="btn btn-secondary btn-icon">
+                        <button type="button" id="btn-mirror-video" class="btn btn-secondary btn-sm hidden" title="Flip Video Horizontally">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                                <path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3"/>
+                                <path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/>
+                                <line x1="12" y1="2" x2="12" y2="22"/>
+                            </svg>
+                            <span>Mirror: Off</span>
+                        </button>
+                        <button type="button" id="btn-toggle-camera" class="btn btn-secondary btn-icon">
                             <svg class="camera-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
                                 <rect x="9" y="9" width="6" height="6"/>
@@ -156,7 +275,7 @@
                             <div class="toggle-item">
                                 <span class="toggle-label">
                                     <strong>Chime Active</strong>
-                                    <span class="toggle-desc">Play chime sound when face is detected</span>
+                                    <span class="toggle-desc">Play chime sound when registered face is detected</span>
                                 </span>
                                 <label class="switch">
                                     <input type="checkbox" id="bell-enabled" checked>
@@ -170,12 +289,12 @@
                 </div>
             </section>
 
-            <!-- Right Side: Registration & Logs -->
+            <!-- Right Column: Registration, Gallery & Logs -->
             <section class="panel-right">
                 <!-- Registration Card -->
                 <div class="card card-register glass">
                     <div class="card-header">
-                        <h2>Register Family Member</h2>
+                        <h2>Register User &amp; Photo Code</h2>
                         <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
                             <circle cx="8.5" cy="7" r="4"/>
@@ -183,42 +302,77 @@
                             <line x1="23" y1="11" x2="17" y2="11"/>
                         </svg>
                     </div>
-                    
+
+                    <!-- User Details (Shared for Capture & Upload) -->
+                    <div class="register-form">
+                        <div class="form-row">
+                            <div class="form-group half">
+                                <label for="reg-full-name">Full Name *</label>
+                                <input type="text" id="reg-full-name" placeholder="e.g. Sharan Sarkar" required>
+                            </div>
+                            <div class="form-group half">
+                                <label for="reg-relation">Role / Relation</label>
+                                <select id="reg-relation">
+                                    <option value="Family">Family</option>
+                                    <option value="Owner">Owner</option>
+                                    <option value="Friend">Friend</option>
+                                    <option value="Staff">Staff</option>
+                                    <option value="Guest">Guest</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-row">
+                            <div class="form-group half">
+                                <label for="reg-phone">Phone</label>
+                                <input type="tel" id="reg-phone" placeholder="Optional phone number">
+                            </div>
+                            <div class="form-group half">
+                                <label for="reg-email">Email</label>
+                                <input type="email" id="reg-email" placeholder="Optional email">
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="reg-notes">Notes</label>
+                            <input type="text" id="reg-notes" placeholder="Optional access note (e.g. Lives upstairs)">
+                        </div>
+                    </div>
+
                     <div class="register-tabs">
                         <button type="button" class="tab-btn active" data-tab="tab-capture">Capture Live</button>
                         <button type="button" class="tab-btn" data-tab="tab-upload">Upload Photo</button>
                     </div>
 
                     <div class="tab-contents">
-                        <!-- Tab: Capture -->
                         <div id="tab-capture" class="tab-content active">
                             <form id="form-register-capture" class="register-form">
-                                <div class="form-group">
-                                    <label for="reg-name-cap">Full Name</label>
-                                    <input type="text" id="reg-name-cap" placeholder="e.g. Mother, John" required>
+                                <div id="capture-preview-wrap" class="upload-preview hidden">
+                                    <img id="capture-preview-img" src="" alt="Captured frame preview">
+                                    <span id="capture-preview-text">Captured frame ready to save to Supabase</span>
+                                    <button type="button" id="btn-clear-capture" class="btn btn-text">Discard</button>
                                 </div>
                                 <button type="submit" class="btn btn-primary btn-icon">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
                                         <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
                                         <circle cx="12" cy="13" r="4"/>
                                     </svg>
-                                    Capture Face from Camera
+                                    Capture Face &amp; Save to Supabase
                                 </button>
                             </form>
                         </div>
 
-                        <!-- Tab: Upload -->
                         <div id="tab-upload" class="tab-content">
                             <form id="form-register-upload" class="register-form" enctype="multipart/form-data">
-                                <div class="form-group">
-                                    <label for="reg-name-up">Full Name</label>
-                                    <input type="text" id="reg-name-up" placeholder="e.g. Mother, John">
-                                </div>
                                 <div class="form-group">
                                     <label for="reg-file">Choose Photo</label>
                                     <div class="file-upload-wrapper">
                                         <input type="file" id="reg-file" accept="image/*">
                                         <span class="file-upload-label">Browse Files...</span>
+                                    </div>
+                                    <div id="upload-preview-wrap" class="upload-preview hidden">
+                                        <img id="upload-preview-img" src="" alt="Selected preview">
+                                        <span id="upload-preview-name"></span>
                                     </div>
                                 </div>
                                 <button type="submit" class="btn btn-primary btn-icon">
@@ -227,35 +381,42 @@
                                         <polyline points="17 8 12 3 7 8"/>
                                         <line x1="12" y1="3" x2="12" y2="15"/>
                                     </svg>
-                                    Upload & Register
+                                    Upload Face &amp; Generate Unique Code
                                 </button>
                             </form>
                         </div>
                     </div>
                 </div>
 
-                <!-- Family Members Gallery -->
+                <!-- Registered Members Gallery -->
                 <div class="card card-gallery glass">
                     <div class="card-header">
-                        <h2>Registered Members</h2>
-                        <span id="member-count" class="counter">0</span>
+                        <div class="card-title-group">
+                            <h2>Registered Users</h2>
+                            <span id="member-count" class="counter">0</span>
+                        </div>
+                        <input type="search" id="member-search" class="search-mini" placeholder="Name or code..." aria-label="Filter registered members">
                     </div>
                     <div id="members-list" class="members-grid">
-                        <!-- Loaded dynamically -->
                         <div class="empty-state">
                             <p>No family members registered yet.</p>
                         </div>
                     </div>
                 </div>
 
-                <!-- Event Logs -->
+                <!-- Match Justification & Event Logs -->
                 <div class="card card-logs glass">
                     <div class="card-header">
-                        <h2>Activity Timeline</h2>
-                        <button id="btn-clear-logs" class="btn btn-text">Clear</button>
+                        <h2>Match Justification &amp; Timeline</h2>
+                        <button type="button" id="btn-clear-logs" class="btn btn-text">Clear</button>
+                    </div>
+                    <div class="filter-pills" id="log-filters" role="tablist" aria-label="Filter logs">
+                        <button type="button" class="filter-pill active" data-filter="all">All</button>
+                        <button type="button" class="filter-pill" data-filter="registered">Matched</button>
+                        <button type="button" class="filter-pill" data-filter="unknown">Unknown</button>
+                        <button type="button" class="filter-pill" data-filter="manual">Manual</button>
                     </div>
                     <div id="logs-container" class="logs-list">
-                        <!-- Loaded dynamically -->
                         <div class="empty-state">
                             <p>Waiting for events...</p>
                         </div>
@@ -265,10 +426,7 @@
         </div>
     </div>
 
-    <!-- Hidden audio element for browser sound playing -->
     <audio id="bell-sound" src="/static/sounds/dingdong.wav" preload="auto"></audio>
-
     <script src="/static/js/app.js"></script>
 </body>
 </html>
-

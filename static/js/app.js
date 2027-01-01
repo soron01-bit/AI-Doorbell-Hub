@@ -1,11 +1,18 @@
-// State Variables
+// ==========================================
+// STATE & CONSTANTS
+// ==========================================
 let systemInitialized = false;
 let cameraEnabled = true;
-let backendMode = null; // 'server' (Flask) | 'browser' (Vercel static / standalone)
+let backendMode = null; // 'server' | 'browser'
+let activeLogFilter = 'all';
+let memberSearchQuery = '';
+let allFacesCache = [];
+let allLogsCache = [];
+let mirrorEnabled = false;
 
-// Browser AI Mode State
 const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/';
 const STORAGE_KEYS = {
+    THEME: 'doorbell_theme_v1',
     SETTINGS: 'doorbell_settings_v1',
     FACES: 'doorbell_faces_v1',
     FACES_SEEDED: 'doorbell_faces_seeded_v1',
@@ -19,7 +26,8 @@ const DEFAULT_BROWSER_SETTINGS = {
     bell_enabled: true,
     video_rotation: 0,
     detection_delay: 1.5,
-    camera_enabled: true
+    camera_enabled: true,
+    mirror_video: false
 };
 
 let browserSettings = { ...DEFAULT_BROWSER_SETTINGS };
@@ -38,23 +46,38 @@ let presenceStart = {};
 let lastSeen = {};
 let cooldowns = {};
 
-// Offscreen canvas for rotation + face detection
 const frameCanvas = document.createElement('canvas');
 const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true });
 
-// DOM Elements
+// ==========================================
+// DOM ELEMENTS
+// ==========================================
 const audioOverlay = document.getElementById('audio-overlay');
 const btnInitialize = document.getElementById('btn-initialize');
 const bellSound = document.getElementById('bell-sound');
 const btnManualBell = document.getElementById('btn-manual-bell');
 const btnToggleCamera = document.getElementById('btn-toggle-camera');
 const btnToggleCameraText = document.getElementById('btn-toggle-camera-text');
+const btnThemeToggle = document.getElementById('btn-theme-toggle');
+const themeIconMoon = document.getElementById('theme-icon-moon');
+const themeIconSun = document.getElementById('theme-icon-sun');
+const btnQuickCapture = document.getElementById('btn-quick-capture');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+const btnMirrorVideo = document.getElementById('btn-mirror-video');
 
-// Status Elements
+let pendingCaptureDataUrl = null;
+
 const statusText = document.getElementById('status-text');
 const statusBadge = document.querySelector('.status-badge');
+const engineBadge = document.getElementById('engine-badge');
+const dbBadge = document.getElementById('db-badge');
+const liveTag = document.getElementById('live-tag');
 
-// Forms & Config Elements
+const statMembers = document.getElementById('stat-members');
+const statFamily = document.getElementById('stat-family');
+const statUnknown = document.getElementById('stat-unknown');
+const statEvents = document.getElementById('stat-events');
+
 const formSettings = document.getElementById('form-settings');
 const cameraSourceInput = document.getElementById('camera-source');
 const cameraPresetSelect = document.getElementById('camera-preset');
@@ -66,21 +89,32 @@ const bellEnabledCheckbox = document.getElementById('bell-enabled');
 const videoRotationSelect = document.getElementById('video-rotation');
 const detectionDelayInput = document.getElementById('detection-delay');
 
-// Tabs & Registration Elements
 const tabBtns = document.querySelectorAll('.tab-btn');
 const tabContents = document.querySelectorAll('.tab-content');
 const formRegCapture = document.getElementById('form-register-capture');
 const formRegUpload = document.getElementById('form-register-upload');
-const regNameCap = document.getElementById('reg-name-cap');
-const regNameUp = document.getElementById('reg-name-up');
+const regFullName = document.getElementById('reg-full-name');
+const regRelation = document.getElementById('reg-relation');
+const regPhone = document.getElementById('reg-phone');
+const regEmail = document.getElementById('reg-email');
+const regNotes = document.getElementById('reg-notes');
 const regFile = document.getElementById('reg-file');
 const fileUploadLabel = document.querySelector('.file-upload-label');
+const capturePreviewWrap = document.getElementById('capture-preview-wrap');
+const capturePreviewImg = document.getElementById('capture-preview-img');
+const btnClearCapture = document.getElementById('btn-clear-capture');
+const uploadPreviewWrap = document.getElementById('upload-preview-wrap');
+const uploadPreviewImg = document.getElementById('upload-preview-img');
+const uploadPreviewName = document.getElementById('upload-preview-name');
 
-// Gallery & Log Lists
 const membersList = document.getElementById('members-list');
 const memberCount = document.getElementById('member-count');
+const memberSearch = document.getElementById('member-search');
 const logsContainer = document.getElementById('logs-container');
+const logFilters = document.getElementById('log-filters');
 const btnClearLogs = document.getElementById('btn-clear-logs');
+
+const videoCard = document.getElementById('video-card');
 const videoFeed = document.getElementById('video-feed');
 const webcamVideo = document.getElementById('webcam-video');
 const overlayCanvas = document.getElementById('overlay-canvas');
@@ -90,7 +124,91 @@ const placeholderTitle = document.getElementById('placeholder-title');
 const placeholderSubtitle = document.getElementById('placeholder-subtitle');
 const videoContainer = document.querySelector('.video-container');
 
-// Detect whether Flask API backend is available or if running statically (e.g., Vercel)
+const toastContainer = document.getElementById('toast-container');
+const confirmModal = document.getElementById('confirm-modal');
+const confirmTitle = document.getElementById('confirm-title');
+const confirmMessage = document.getElementById('confirm-message');
+const confirmOk = document.getElementById('confirm-ok');
+const confirmCancel = document.getElementById('confirm-cancel');
+
+// ==========================================
+// THEME, TOASTS & MODAL HELPERS
+// ==========================================
+function initTheme() {
+    let saved = null;
+    try {
+        saved = localStorage.getItem(STORAGE_KEYS.THEME);
+    } catch (_) {}
+
+    const preferredDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(saved || (preferredDark ? 'dark' : 'light'));
+}
+
+function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    if (theme === 'dark') {
+        themeIconMoon.classList.add('hidden');
+        themeIconSun.classList.remove('hidden');
+    } else {
+        themeIconSun.classList.add('hidden');
+        themeIconMoon.classList.remove('hidden');
+    }
+    try {
+        localStorage.setItem(STORAGE_KEYS.THEME, theme);
+    } catch (_) {}
+}
+
+btnThemeToggle.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') || 'light';
+    applyTheme(current === 'dark' ? 'light' : 'dark');
+});
+
+function showToast(message, type = 'info') {
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `<span class="toast-msg">${escapeHTML(message)}</span>`;
+    toastContainer.appendChild(toast);
+
+    setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateX(12px)';
+        toast.style.transition = 'all 0.25s ease';
+        setTimeout(() => toast.remove(), 250);
+    }, 3400);
+}
+
+function showConfirm({ title = 'Confirm Action', message = 'Are you sure?', okText = 'Confirm' }) {
+    return new Promise((resolve) => {
+        confirmTitle.textContent = title;
+        confirmMessage.textContent = message;
+        confirmOk.textContent = okText;
+        confirmModal.classList.remove('hidden');
+
+        const cleanup = (result) => {
+            confirmModal.classList.add('hidden');
+            confirmOk.removeEventListener('click', onOk);
+            confirmCancel.removeEventListener('click', onCancel);
+            confirmModal.removeEventListener('click', onBackdrop);
+            resolve(result);
+        };
+
+        const onOk = () => cleanup(true);
+        const onCancel = () => cleanup(false);
+        const onBackdrop = (e) => {
+            if (e.target === confirmModal) cleanup(false);
+        };
+
+        confirmOk.addEventListener('click', onOk);
+        confirmCancel.addEventListener('click', onCancel);
+        confirmModal.addEventListener('click', onBackdrop);
+    });
+}
+
+initTheme();
+
+// ==========================================
+// BACKEND MODE DETECTION & STARTUP
+// ==========================================
 async function detectBackendMode() {
     if (backendMode) return backendMode;
     try {
@@ -98,25 +216,22 @@ async function detectBackendMode() {
         const contentType = res.headers.get('content-type') || '';
         if (res.ok && contentType.includes('application/json')) {
             backendMode = 'server';
+            engineBadge.textContent = 'Local AI Server';
             return backendMode;
         }
-    } catch (_) {
-        // Ignore network errors and fall back to browser mode
-    }
+    } catch (_) {}
     backendMode = 'browser';
+    engineBadge.textContent = 'Browser AI Engine';
     return backendMode;
 }
 
-// Initialize Autoplay Action and Start Camera System
 btnInitialize.addEventListener('click', async () => {
-    // 1. Play sound once to unlock browser audio restrictions
     bellSound.volume = 0.5;
     bellSound.play().then(() => {
         bellSound.pause();
         bellSound.currentTime = 0;
-    }).catch(e => console.log('Audio unlock failed: ', e));
+    }).catch(() => {});
 
-    // 2. Hide overlay
     audioOverlay.classList.remove('active');
     systemInitialized = true;
 
@@ -138,19 +253,19 @@ btnInitialize.addEventListener('click', async () => {
     }
 });
 
-// Tab Navigation
+// ==========================================
+// SHARED UI EVENT LISTENERS
+// ==========================================
 tabBtns.forEach(btn => {
     btn.addEventListener('click', () => {
         tabBtns.forEach(b => b.classList.remove('active'));
         tabContents.forEach(c => c.classList.remove('active'));
 
         btn.classList.add('active');
-        const activeTabId = btn.getAttribute('data-tab');
-        document.getElementById(activeTabId).classList.add('active');
+        document.getElementById(btn.getAttribute('data-tab')).classList.add('active');
     });
 });
 
-// Preset Select Handler
 cameraPresetSelect.addEventListener('change', () => {
     const val = cameraPresetSelect.value;
     if (val !== 'ip') {
@@ -161,21 +276,46 @@ cameraPresetSelect.addEventListener('change', () => {
     }
 });
 
-// Threshold Slider Handler
 thresholdInput.addEventListener('input', () => {
     thresholdVal.textContent = thresholdInput.value;
 });
 
-// Custom File Input Label
 regFile.addEventListener('change', (e) => {
     if (e.target.files.length > 0) {
-        fileUploadLabel.textContent = e.target.files[0].name;
+        const file = e.target.files[0];
+        fileUploadLabel.textContent = file.name;
+        const previewUrl = URL.createObjectURL(file);
+        uploadPreviewImg.onload = () => URL.revokeObjectURL(previewUrl);
+        uploadPreviewImg.src = previewUrl;
+        uploadPreviewName.textContent = file.name;
+        uploadPreviewWrap.classList.remove('hidden');
     } else {
-        fileUploadLabel.textContent = 'Browse Files...';
+        resetUploadPreview();
     }
 });
 
-// Toggle Camera Feed (Stop / Start)
+function resetUploadPreview() {
+    fileUploadLabel.textContent = 'Browse Files...';
+    uploadPreviewWrap.classList.add('hidden');
+    uploadPreviewImg.src = '';
+    uploadPreviewName.textContent = '';
+}
+
+memberSearch.addEventListener('input', (e) => {
+    memberSearchQuery = e.target.value.trim().toLowerCase();
+    renderFacesGallery(allFacesCache);
+});
+
+logFilters.addEventListener('click', (e) => {
+    const pill = e.target.closest('.filter-pill');
+    if (!pill) return;
+
+    logFilters.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    activeLogFilter = pill.getAttribute('data-filter') || 'all';
+    renderLogs(allLogsCache);
+});
+
 btnToggleCamera.addEventListener('click', async () => {
     const nextState = !cameraEnabled;
 
@@ -191,6 +331,7 @@ btnToggleCamera.addEventListener('click', async () => {
                 cameraEnabled = nextState;
                 updateToggleButtonUI(cameraEnabled);
                 updateServerStatus();
+                showToast(cameraEnabled ? 'Camera feed started' : 'Camera feed paused', 'info');
             }
         })
         .catch(err => console.error('Failed to toggle camera:', err));
@@ -203,7 +344,88 @@ btnToggleCamera.addEventListener('click', async () => {
             await startBrowserCamera();
         } else {
             stopBrowserCamera();
+            showToast('Camera feed paused', 'info');
         }
+    }
+});
+
+btnMirrorVideo.addEventListener('click', () => {
+    mirrorEnabled = !mirrorEnabled;
+    browserSettings.mirror_video = mirrorEnabled;
+    saveBrowserSettings();
+    updateMirrorButtonUI();
+});
+
+function updateMirrorButtonUI() {
+    btnMirrorVideo.querySelector('span').textContent = mirrorEnabled ? 'Mirror: On' : 'Mirror: Off';
+}
+
+async function grabLiveFrameDataUrl() {
+    if (backendMode === 'browser') {
+        if (!mediaStream || !cameraEnabled || !drawRotatedVideoFrame()) {
+            return null;
+        }
+        return frameCanvas.toDataURL('image/jpeg', 0.92);
+    }
+
+    if (backendMode === 'server') {
+        const res = await fetch('/api/camera/snapshot');
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        return await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.readAsDataURL(blob);
+        });
+    }
+    return null;
+}
+
+function clearPendingCapture() {
+    pendingCaptureDataUrl = null;
+    if (capturePreviewWrap) capturePreviewWrap.classList.add('hidden');
+    if (capturePreviewImg) capturePreviewImg.src = '';
+}
+
+if (btnClearCapture) {
+    btnClearCapture.addEventListener('click', clearPendingCapture);
+}
+
+btnQuickCapture.addEventListener('click', async () => {
+    try {
+        const dataUrl = await grabLiveFrameDataUrl();
+        if (!dataUrl) {
+            showToast('Start the camera stream first to capture a face', 'info');
+            return;
+        }
+
+        // Switch to Capture Live tab
+        tabBtns.forEach(b => b.classList.remove('active'));
+        tabContents.forEach(c => c.classList.remove('active'));
+        document.querySelector('[data-tab="tab-capture"]').classList.add('active');
+        document.getElementById('tab-capture').classList.add('active');
+
+        pendingCaptureDataUrl = dataUrl;
+        capturePreviewImg.src = dataUrl;
+        capturePreviewWrap.classList.remove('hidden');
+
+        // If user already entered Full Name, immediately generate unique code and save to Supabase
+        if (regFullName.value.trim()) {
+            formRegCapture.requestSubmit();
+        } else {
+            regFullName.focus();
+            showToast('Face frame captured in memory! Enter Full Name and click Save to Supabase.', 'info');
+        }
+    } catch (_) {
+        showToast('Could not capture live frame from camera', 'error');
+    }
+});
+
+btnFullscreen.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+        videoCard.requestFullscreen?.().catch(() => {});
+    } else {
+        document.exitFullscreen?.().catch(() => {});
     }
 });
 
@@ -224,11 +446,21 @@ function updateToggleButtonUI(isEnabled) {
     }
 }
 
-// Manual Bell Test
+function setLiveBadge(isActive) {
+    if (isActive) {
+        liveTag.textContent = 'LIVE';
+        liveTag.classList.remove('standby');
+    } else {
+        liveTag.textContent = 'STANDBY';
+        liveTag.classList.add('standby');
+    }
+}
+
 btnManualBell.addEventListener('click', () => {
     if (backendMode === 'server') {
         fetch('/api/trigger_bell', { method: 'POST' })
             .then(res => res.json())
+            .then(() => showToast('Manual doorbell chime triggered', 'info'))
             .catch(err => console.error('Error triggering bell manually:', err));
     } else {
         playChimeEffect();
@@ -239,20 +471,32 @@ btnManualBell.addEventListener('click', () => {
             type: 'manual',
             score: 1.0
         });
+        showToast('Manual doorbell chime triggered', 'info');
     }
 });
 
-// Clear local events list display
-btnClearLogs.addEventListener('click', () => {
-    if (backendMode === 'browser') {
+btnClearLogs.addEventListener('click', async () => {
+    if (allLogsCache.length === 0) return;
+
+    const ok = await showConfirm({
+        title: 'Clear Activity Timeline',
+        message: 'Remove all recorded doorbell events from the timeline?',
+        okText: 'Clear Logs'
+    });
+    if (!ok) return;
+
+    if (backendMode === 'server') {
+        try {
+            await fetch('/api/logs', { method: 'DELETE' });
+        } catch (err) {
+            console.error('Failed to clear server logs:', err);
+        }
+    } else {
         browserLogs = [];
         saveBrowserLogs();
     }
-    logsContainer.innerHTML = `
-        <div class="empty-state">
-            <p>Logs cleared. Waiting for events...</p>
-        </div>
-    `;
+    renderLogs([]);
+    showToast('Activity timeline cleared', 'info');
 });
 
 // ==========================================
@@ -289,8 +533,26 @@ function loadServerSettings() {
             cameraEnabled = data.camera_enabled;
             updateToggleButtonUI(cameraEnabled);
             updateServerConnectionUI(data.camera_active, data.fps);
+            updateDbBadge(data.supabase_connected, data.supabase_error);
         })
         .catch(err => console.error('Failed to load settings:', err));
+}
+
+function updateDbBadge(connected, errorMsg) {
+    if (!dbBadge) return;
+    dbBadge.classList.remove('connected', 'warning');
+    if (connected) {
+        dbBadge.textContent = 'Supabase Connected';
+        dbBadge.classList.add('connected');
+        dbBadge.title = 'Connected to Supabase PostgreSQL + pgvector + Storage';
+    } else if (errorMsg) {
+        dbBadge.textContent = 'DB Setup Required';
+        dbBadge.classList.add('warning');
+        dbBadge.title = errorMsg;
+    } else {
+        dbBadge.textContent = 'Local DB';
+        dbBadge.title = 'Running with local storage';
+    }
 }
 
 function updateServerStatus() {
@@ -298,15 +560,14 @@ function updateServerStatus() {
         .then(res => res.json())
         .then(data => {
             updateServerConnectionUI(data.camera_active, data.fps);
+            updateDbBadge(data.supabase_connected, data.supabase_error);
         })
-        .catch(err => {
-            console.error('Status check failed:', err);
-            updateServerConnectionUI(false, 0);
-        });
+        .catch(() => updateServerConnectionUI(false, 0));
 }
 
 function updateServerConnectionUI(isActive, fps) {
     overlayCanvas.classList.add('hidden');
+    setLiveBadge(isActive);
     if (isActive) {
         statusText.textContent = `Connected (${fps} FPS)`;
         statusBadge.classList.remove('disconnected');
@@ -354,7 +615,6 @@ function setupSSE() {
     };
 
     sse.onerror = function() {
-        console.warn('SSE connection closed. Reconnecting...');
         setTimeout(setupSSE, 5000);
     };
 }
@@ -363,10 +623,18 @@ function setupSSE() {
 // BROWSER AI MODE (Vercel / Static Hosting)
 // ==========================================
 async function startBrowserDashboard() {
+    if (dbBadge) {
+        dbBadge.textContent = 'Browser Storage';
+        dbBadge.classList.remove('connected', 'warning');
+        dbBadge.title = 'Using browser localStorage in static Vercel mode';
+    }
     loadBrowserSettings();
     loadBrowserFaces();
     loadBrowserLogs();
     configureBrowserCameraInputs();
+
+    btnMirrorVideo.classList.remove('hidden');
+    updateMirrorButtonUI();
 
     browserSettings.camera_enabled = true;
     cameraEnabled = true;
@@ -384,6 +652,8 @@ async function startBrowserDashboard() {
         showVideoPlaceholder('AI Initialization Failed', err.message || 'Could not load face recognition models.');
         statusText.textContent = 'Model Load Error';
         statusBadge.classList.add('disconnected');
+        setLiveBadge(false);
+        showToast(err.message || 'Failed to load AI models', 'error');
     }
 }
 
@@ -404,15 +674,14 @@ function loadBrowserSettings() {
     bellEnabledCheckbox.checked = browserSettings.bell_enabled;
     videoRotationSelect.value = browserSettings.video_rotation || 0;
     detectionDelayInput.value = browserSettings.detection_delay;
+    mirrorEnabled = Boolean(browserSettings.mirror_video);
     applyRotationClass(browserSettings.video_rotation || 0);
 }
 
 function saveBrowserSettings() {
     try {
         localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(browserSettings));
-    } catch (err) {
-        console.warn('Could not save settings to localStorage:', err);
-    }
+    } catch (_) {}
 }
 
 function configureBrowserCameraInputs() {
@@ -443,9 +712,7 @@ async function refreshBrowserCameraList() {
 
         const matchingOption = Array.from(cameraPresetSelect.options).find(o => o.value === cameraSourceInput.value);
         cameraPresetSelect.value = matchingOption ? cameraSourceInput.value : 'default';
-    } catch (err) {
-        console.warn('Unable to enumerate cameras:', err);
-    }
+    } catch (_) {}
 }
 
 async function waitForFaceApi(timeoutMs = 15000) {
@@ -532,16 +799,12 @@ async function seedDefaultBrowserFaces() {
                         descriptor: Array.from(detection.descriptor)
                     });
                 }
-            } catch (err) {
-                console.warn(`Could not seed registered face ${item.name}:`, err);
-            }
+            } catch (_) {}
         }
         if (browserFaces.length > 0) {
             saveBrowserFaces();
         }
-    } catch (_) {
-        // Ignore if registry.json is unavailable
-    }
+    } catch (_) {}
 }
 
 function loadImageElement(src) {
@@ -567,9 +830,7 @@ function loadBrowserLogs() {
 function saveBrowserLogs() {
     try {
         localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(browserLogs.slice(0, 50)));
-    } catch (_) {
-        // Ignore storage quota errors
-    }
+    } catch (_) {}
 }
 
 function addBrowserLog(entry) {
@@ -585,9 +846,10 @@ async function startBrowserCamera() {
     stopBrowserCamera(false);
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showVideoPlaceholder('Camera Not Supported', 'Your browser does not support webcam access (HTTPS required).');
+        showVideoPlaceholder('Camera Not Supported', 'Your browser requires HTTPS to access the webcam.');
         statusText.textContent = 'Camera Unsupported';
         statusBadge.classList.add('disconnected');
+        setLiveBadge(false);
         return;
     }
 
@@ -615,6 +877,7 @@ async function startBrowserCamera() {
         videoFeed.classList.add('hidden');
         videoPlaceholder.classList.add('hidden');
         overlayCanvas.classList.remove('hidden');
+        setLiveBadge(true);
 
         fpsFrameCount = 0;
         fpsWindowStart = performance.now();
@@ -632,11 +895,13 @@ async function startBrowserCamera() {
         if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
             msg = 'No webcam device was found on this device.';
         } else if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-            msg = 'Camera permission denied. Please allow camera access and click Start Camera Feed.';
+            msg = 'Camera permission denied. Allow access and click Start Camera Feed.';
         }
         showVideoPlaceholder('Camera Unavailable', msg);
         statusText.textContent = 'Disconnected';
         statusBadge.classList.add('disconnected');
+        setLiveBadge(false);
+        showToast(msg, 'error');
     }
 }
 
@@ -657,6 +922,7 @@ function stopBrowserCamera(updateUi = true) {
         showVideoPlaceholder('Camera Stream Disconnected', 'Click "Start Camera Feed" to resume monitoring');
         statusText.textContent = 'Disconnected';
         statusBadge.classList.add('disconnected');
+        setLiveBadge(false);
     }
 }
 
@@ -684,6 +950,9 @@ function drawRotatedVideoFrame() {
     frameCtx.save();
     frameCtx.clearRect(0, 0, targetW, targetH);
     frameCtx.translate(targetW / 2, targetH / 2);
+    if (mirrorEnabled) {
+        frameCtx.scale(-1, 1);
+    }
     frameCtx.rotate((rot * Math.PI) / 180);
     frameCtx.drawImage(webcamVideo, -vw / 2, -vh / 2, vw, vh);
     frameCtx.restore();
@@ -704,7 +973,7 @@ function startBrowserRenderLoop() {
             }
 
             overlayCtx.drawImage(frameCanvas, 0, 0, w, h);
-            drawDetectionsOverlay(overlayCtx, now);
+            drawDetectionsOverlay(overlayCtx);
 
             fpsFrameCount++;
             const fpsElapsed = (now - fpsWindowStart) / 1000;
@@ -715,7 +984,6 @@ function startBrowserRenderLoop() {
                 statusText.textContent = `Connected (${lastFrameFps.toFixed(1)} FPS)`;
             }
 
-            // Trigger non-blocking AI face detection every ~140ms
             if (!detectionInFlight && now - lastDetectionTime >= 140) {
                 lastDetectionTime = now;
                 runBrowserFaceDetection();
@@ -733,7 +1001,6 @@ async function runBrowserFaceDetection() {
     detectionInFlight = true;
 
     try {
-        // Snapshot current rotated frame so async inference matches coordinates cleanly
         const snap = document.createElement('canvas');
         snap.width = frameCanvas.width;
         snap.height = frameCanvas.height;
@@ -746,7 +1013,6 @@ async function runBrowserFaceDetection() {
 
         const nowSec = performance.now() / 1000;
         const threshold = parseFloat(browserSettings.recognition_threshold || 0.36);
-        // Map UI sensitivity (0.1 - 0.9, higher = stricter) to Euclidean distance threshold
         const maxDistance = Math.max(0.22, 0.82 - threshold * 0.6);
         const delay = parseFloat(browserSettings.detection_delay !== undefined ? browserSettings.detection_delay : 1.5);
 
@@ -755,7 +1021,7 @@ async function runBrowserFaceDetection() {
 
         for (const det of detections) {
             const box = det.detection.box;
-            let bestName = 'Unknown';
+            let bestFace = null;
             let bestDist = Infinity;
 
             for (const face of browserFaces) {
@@ -764,12 +1030,13 @@ async function runBrowserFaceDetection() {
                 if (dist < bestDist) {
                     bestDist = dist;
                     if (dist <= maxDistance) {
-                        bestName = face.name;
+                        bestFace = face;
                     }
                 }
             }
 
-            const isKnown = bestName !== 'Unknown';
+            const isKnown = bestFace !== null;
+            const bestName = isKnown ? (bestFace.full_name || bestFace.name) : 'Unknown';
             const score = Number.isFinite(bestDist) ? Math.max(0, Math.min(0.99, 1 - bestDist)) : 0;
 
             detectedNamesThisFrame.add(bestName);
@@ -780,12 +1047,23 @@ async function runBrowserFaceDetection() {
 
             const elapsedPresence = nowSec - presenceStart[bestName];
             if (elapsedPresence >= delay) {
-                triggerBrowserDoorbellEvent(bestName, isKnown, score);
+                const justification = isKnown
+                    ? `Matched ${bestName} (${bestFace.relation || 'Family'}) via code ${bestFace.photo_code || 'LOCAL'} — match confidence ${score.toFixed(2)}`
+                    : `No match across ${browserFaces.length} stored face code(s) — best confidence ${score.toFixed(2)}`;
+                triggerBrowserDoorbellEvent({
+                    name: bestName,
+                    isKnown,
+                    score,
+                    threshold,
+                    photo_code: isKnown ? (bestFace.photo_code || '') : '',
+                    justification
+                });
             }
 
             mapped.push({
                 box: { x: box.x, y: box.y, width: box.width, height: box.height },
                 name: bestName,
+                photo_code: isKnown ? (bestFace.photo_code || '') : '',
                 isKnown,
                 score,
                 elapsedPresence,
@@ -793,7 +1071,6 @@ async function runBrowserFaceDetection() {
             });
         }
 
-        // Reset presence timers for faces absent for > 1s
         for (const key of Object.keys(presenceStart)) {
             if (!detectedNamesThisFrame.has(key)) {
                 if (nowSec - (lastSeen[key] || 0) > 1.0) {
@@ -811,63 +1088,94 @@ async function runBrowserFaceDetection() {
     }
 }
 
+function drawCornerBrackets(ctx, x, y, w, h, color) {
+    const len = Math.max(14, Math.min(28, Math.min(w, h) * 0.25));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+
+    ctx.beginPath();
+    // Top-left
+    ctx.moveTo(x, y + len); ctx.lineTo(x, y); ctx.lineTo(x + len, y);
+    // Top-right
+    ctx.moveTo(x + w - len, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + len);
+    // Bottom-right
+    ctx.moveTo(x + w, y + h - len); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - len, y + h);
+    // Bottom-left
+    ctx.moveTo(x + len, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - len);
+    ctx.stroke();
+}
+
 function drawDetectionsOverlay(ctx) {
     for (const item of lastDetections) {
         const { x, y, width, height } = item.box;
-        const color = item.isKnown ? '#2ecc71' : '#e74c3c';
+        const color = item.isKnown ? '#22c55e' : '#ef4444';
 
         let labelText;
         if (item.isKnown) {
             labelText = item.elapsedPresence < item.delay
-                ? `${item.name} (Wait ${(item.delay - item.elapsedPresence).toFixed(1)}s)`
-                : `${item.name} (${item.score.toFixed(2)})`;
+                ? `${item.name} • Wait ${(item.delay - item.elapsedPresence).toFixed(1)}s`
+                : `${item.name} • ${Math.round(item.score * 100)}%`;
         } else {
             labelText = item.elapsedPresence < item.delay
-                ? `Verifying... (${(item.delay - item.elapsedPresence).toFixed(1)}s)`
+                ? `Verifying • ${(item.delay - item.elapsedPresence).toFixed(1)}s`
                 : 'Unknown Visitor';
         }
 
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 3;
-        ctx.strokeRect(x, y, width, height);
+        // Subtle bounding fill + crisp corner brackets
+        ctx.fillStyle = item.isKnown ? 'rgba(34, 197, 94, 0.08)' : 'rgba(239, 68, 68, 0.08)';
+        ctx.fillRect(x, y, width, height);
+        drawCornerBrackets(ctx, x, y, width, height, color);
 
-        ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
-        const textMetrics = ctx.measureText(labelText);
-        const labelW = textMetrics.width + 14;
+        ctx.font = '600 14px "Plus Jakarta Sans", sans-serif';
+        const labelW = ctx.measureText(labelText).width + 16;
         const labelH = 26;
-        const labelY = Math.max(labelH, y);
+        const labelY = Math.max(labelH + 4, y - 4);
 
         ctx.fillStyle = color;
-        ctx.fillRect(x, labelY - labelH, labelW, labelH);
+        ctx.beginPath();
+        ctx.roundRect(x, labelY - labelH, labelW, labelH, 7);
+        ctx.fill();
 
         ctx.fillStyle = '#ffffff';
-        ctx.fillText(labelText, x + 7, labelY - 7);
+        ctx.fillText(labelText, x + 8, labelY - 8);
     }
 
-    // Draw FPS overlay matching Flask stream style
-    ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
-    ctx.fillStyle = '#00ffff';
-    ctx.fillText(`FPS: ${lastFrameFps.toFixed(1)}`, 14, 30);
+    // Top-left HUD pill
+    const hudText = `${lastFrameFps.toFixed(1)} FPS  •  ${formatCurrentTime()}`;
+    ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
+    const hudW = ctx.measureText(hudText).width + 20;
+    ctx.fillStyle = 'rgba(9, 11, 20, 0.65)';
+    ctx.beginPath();
+    ctx.roundRect(12, 12, hudW, 28, 8);
+    ctx.fill();
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(hudText, 22, 30);
 }
 
-function triggerBrowserDoorbellEvent(name, isKnown, score) {
+function triggerBrowserDoorbellEvent(match) {
     const nowSec = Date.now() / 1000;
     const cooldown = parseFloat(browserSettings.cooldown_period || 10);
-    const lastTrigger = cooldowns[name] || 0;
+    const lastTrigger = cooldowns[match.name] || 0;
 
     if (nowSec - lastTrigger < cooldown) return;
-    cooldowns[name] = nowSec;
+    cooldowns[match.name] = nowSec;
 
-    if (isKnown && browserSettings.bell_enabled) {
+    if (match.isKnown && browserSettings.bell_enabled) {
         playChimeEffect();
     }
 
     addBrowserLog({
         id: generateId(),
         time: formatCurrentTime(),
-        name,
-        type: isKnown ? 'registered' : 'unknown',
-        score: Number(score.toFixed(2))
+        name: match.name,
+        type: match.isKnown ? 'registered' : 'unknown',
+        score: Number((match.score || 0).toFixed(2)),
+        threshold: match.threshold || 0.36,
+        is_matched: match.isKnown,
+        photo_code: match.photo_code || '',
+        justification: match.justification || ''
     });
 }
 
@@ -883,13 +1191,12 @@ function cropFaceToDataUrl(sourceCanvasOrImg, box) {
     const out = document.createElement('canvas');
     out.width = 224;
     out.height = 224;
-    const ctx = out.getContext('2d');
-    ctx.drawImage(sourceCanvasOrImg, sx, sy, sw, sh, 0, 0, 224, 224);
+    out.getContext('2d').drawImage(sourceCanvasOrImg, sx, sy, sw, sh, 0, 0, 224, 224);
     return out.toDataURL('image/jpeg', 0.85);
 }
 
 // ==========================================
-// SHARED FORMS & RENDERING
+// SHARED FORMS, GALLERY & LOGS
 // ==========================================
 function applyRotationClass(rotation) {
     const rot = parseInt(rotation || 0, 10);
@@ -900,7 +1207,6 @@ function applyRotationClass(rotation) {
     }
 }
 
-// Save Settings Form
 formSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
 
@@ -922,13 +1228,13 @@ formSettings.addEventListener('submit', async (e) => {
         .then(res => res.json())
         .then(result => {
             if (result.success) {
-                alert('Settings updated successfully! Restarting camera feed...');
+                showToast('Configuration applied. Updating stream...', 'success');
                 loadServerSettings();
             } else {
-                alert('Error: ' + result.message);
+                showToast(result.message || 'Failed to save settings', 'error');
             }
         })
-        .catch(err => console.error('Failed to save settings:', err));
+        .catch(() => showToast('Failed to save settings', 'error'));
     } else {
         const prevSource = browserSettings.camera_source;
         browserSettings = { ...browserSettings, ...data };
@@ -938,29 +1244,47 @@ formSettings.addEventListener('submit', async (e) => {
         if (cameraEnabled && prevSource !== browserSettings.camera_source) {
             await startBrowserCamera();
         }
-        alert('Settings updated successfully!');
+        showToast('Configuration applied', 'success');
     }
 });
 
-function renderFacesGallery(faces) {
-    memberCount.textContent = faces.length;
+function updateStats() {
+    statMembers.textContent = allFacesCache.length;
+    statEvents.textContent = allLogsCache.length;
+    statFamily.textContent = allLogsCache.filter(l => l.type === 'registered').length;
+    statUnknown.textContent = allLogsCache.filter(l => l.type === 'unknown').length;
+}
 
-    if (faces.length === 0) {
+function renderFacesGallery(faces) {
+    allFacesCache = Array.isArray(faces) ? faces : [];
+    memberCount.textContent = allFacesCache.length;
+    updateStats();
+
+    const filtered = memberSearchQuery
+        ? allFacesCache.filter(f =>
+            (f.name || '').toLowerCase().includes(memberSearchQuery) ||
+            (f.photo_code || '').toLowerCase().includes(memberSearchQuery) ||
+            (f.relation || '').toLowerCase().includes(memberSearchQuery)
+        )
+        : allFacesCache;
+
+    if (filtered.length === 0) {
         membersList.innerHTML = `
             <div class="empty-state">
-                <p>No family members registered yet.</p>
+                <p>${allFacesCache.length === 0 ? 'No family members registered yet.' : 'No matching users found.'}</p>
             </div>
         `;
         return;
     }
 
-    membersList.innerHTML = faces.map(face => {
+    membersList.innerHTML = filtered.map(face => {
         const imgSrc = face.image_url.startsWith('data:')
             ? face.image_url
             : `${face.image_url}?t=${Date.now()}`;
+        const contact = face.phone || face.email || '';
         return `
             <div class="member-card" data-id="${escapeHTML(face.id)}">
-                <button class="btn-delete-face" onclick="deleteFace('${escapeHTML(face.id)}')" title="Delete Member">
+                <button class="btn-delete-face" onclick="deleteFace('${escapeHTML(face.id)}')" title="Delete Member" aria-label="Delete ${escapeHTML(face.name)}">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="3 6 5 6 21 6"/>
                         <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -968,14 +1292,22 @@ function renderFacesGallery(faces) {
                 </button>
                 <img class="member-avatar" src="${imgSrc}" alt="${escapeHTML(face.name)}">
                 <div class="member-name">${escapeHTML(face.name)}</div>
+                ${face.relation ? `<span class="member-relation">${escapeHTML(face.relation)}</span>` : ''}
+                ${face.photo_code ? `<span class="member-code" title="Unique Photo Code: ${escapeHTML(face.photo_code)}">${escapeHTML(face.photo_code)}</span>` : ''}
+                ${contact ? `<span class="member-contact" title="${escapeHTML(contact)}">${escapeHTML(contact)}</span>` : ''}
             </div>
         `;
     }).join('');
 }
 
-// Delete Face
-function deleteFace(id) {
-    if (!confirm('Are you sure you want to delete this family member?')) return;
+async function deleteFace(id) {
+    const face = allFacesCache.find(f => f.id === id);
+    const ok = await showConfirm({
+        title: 'Remove Family Member',
+        message: `Remove ${face ? face.name : 'this member'} from the registered faces gallery?`,
+        okText: 'Delete'
+    });
+    if (!ok) return;
 
     if (backendMode === 'server') {
         fetch(`/api/faces/${id}`, { method: 'DELETE' })
@@ -983,33 +1315,67 @@ function deleteFace(id) {
             .then(result => {
                 if (result.success) {
                     loadServerFaces();
+                    showToast('Member removed', 'info');
                 } else {
-                    alert('Error deleting face: ' + result.message);
+                    showToast(result.message || 'Error deleting face', 'error');
                 }
             })
-            .catch(err => console.error('Failed to delete face:', err));
+            .catch(() => showToast('Failed to delete member', 'error'));
     } else {
         browserFaces = browserFaces.filter(f => f.id !== id);
         saveBrowserFaces();
+        showToast('Member removed', 'info');
     }
 }
 
-// Register Face: Capture Live from Stream
+function getRegistrationUserDetails() {
+    return {
+        full_name: regFullName.value.trim(),
+        relation: regRelation.value,
+        phone: regPhone.value.trim(),
+        email: regEmail.value.trim(),
+        notes: regNotes.value.trim()
+    };
+}
+
+function clearRegistrationInputs() {
+    regFullName.value = '';
+    regPhone.value = '';
+    regEmail.value = '';
+    regNotes.value = '';
+}
+
+function generatePhotoCode() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const datePart = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+    const rand = Math.random().toString(16).slice(2, 10).toUpperCase().padEnd(8, '0');
+    return `FACE-${datePart}-${rand}`;
+}
+
 formRegCapture.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = regNameCap.value.trim();
-    if (!name) return;
+    const userDetails = getRegistrationUserDetails();
+    if (!userDetails.full_name) {
+        showToast('Please enter Full Name before capturing', 'error');
+        regFullName.focus();
+        return;
+    }
 
     const btnSubmit = formRegCapture.querySelector('button[type="submit"]');
     const origText = btnSubmit.innerHTML;
     btnSubmit.disabled = true;
-    btnSubmit.textContent = 'Capturing Face...';
+    btnSubmit.textContent = 'Generating Code & Saving...';
 
     if (backendMode === 'server') {
+        const payload = { ...userDetails };
+        if (pendingCaptureDataUrl) {
+            payload.image_data = pendingCaptureDataUrl;
+        }
         fetch('/api/faces/capture', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name })
+            body: JSON.stringify(payload)
         })
         .then(res => res.json())
         .then(result => {
@@ -1017,81 +1383,98 @@ formRegCapture.addEventListener('submit', async (e) => {
             btnSubmit.innerHTML = origText;
 
             if (result.success) {
-                alert(`Successfully registered ${name}!`);
-                regNameCap.value = '';
+                const code = result.face && result.face.photo_code ? ` (${result.face.photo_code})` : '';
+                showToast(`Saved ${userDetails.full_name} to Supabase${code}`, 'success');
+                clearRegistrationInputs();
+                clearPendingCapture();
                 loadServerFaces();
             } else {
-                alert('Failed to register: ' + result.message);
+                showToast(result.message || 'Failed to register face', 'error');
             }
         })
-        .catch(err => {
+        .catch(() => {
             btnSubmit.disabled = false;
             btnSubmit.innerHTML = origText;
-            console.error('Capture registration error:', err);
-            alert('Server error occurred while capturing face.');
+            showToast('Server error occurred while capturing face', 'error');
         });
         return;
     }
 
     try {
         await ensureBrowserModelsLoaded();
-        if (!mediaStream || !cameraEnabled || !drawRotatedVideoFrame()) {
-            throw new Error('Camera feed is not active.');
+        let sourceElement = null;
+        if (pendingCaptureDataUrl) {
+            sourceElement = await loadImageElement(pendingCaptureDataUrl);
+        } else {
+            if (!mediaStream || !cameraEnabled || !drawRotatedVideoFrame()) {
+                throw new Error('Camera feed is not active.');
+            }
+            const snap = document.createElement('canvas');
+            snap.width = frameCanvas.width;
+            snap.height = frameCanvas.height;
+            snap.getContext('2d').drawImage(frameCanvas, 0, 0);
+            sourceElement = snap;
         }
 
-        const snap = document.createElement('canvas');
-        snap.width = frameCanvas.width;
-        snap.height = frameCanvas.height;
-        snap.getContext('2d').drawImage(frameCanvas, 0, 0);
-
         const detection = await window.faceapi
-            .detectSingleFace(snap, getTinyDetectorOptions())
+            .detectSingleFace(sourceElement, getTinyDetectorOptions())
             .withFaceLandmarks()
             .withFaceDescriptor();
 
         if (!detection) {
-            throw new Error('No face detected in the camera frame. Please face the camera clearly.');
+            throw new Error('No face detected. Please look clearly at the camera.');
         }
 
-        const avatarUrl = cropFaceToDataUrl(snap, detection.detection.box);
-        browserFaces.push({
+        const avatarUrl = cropFaceToDataUrl(sourceElement, detection.detection.box);
+        const photoCode = generatePhotoCode();
+        browserFaces.unshift({
             id: generateId(),
-            name,
+            name: userDetails.full_name,
+            full_name: userDetails.full_name,
+            relation: userDetails.relation,
+            phone: userDetails.phone,
+            email: userDetails.email,
+            notes: userDetails.notes,
+            photo_code: photoCode,
             added_at: formatTimestamp(),
             image_url: avatarUrl,
             descriptor: Array.from(detection.descriptor)
         });
         saveBrowserFaces();
 
-        alert(`Successfully registered ${name}!`);
-        regNameCap.value = '';
+        showToast(`Registered ${userDetails.full_name} (${photoCode})`, 'success');
+        clearRegistrationInputs();
+        clearPendingCapture();
     } catch (err) {
-        alert('Failed to register: ' + err.message);
+        showToast(err.message || 'Capture failed', 'error');
     } finally {
         btnSubmit.disabled = false;
         btnSubmit.innerHTML = origText;
     }
 });
 
-// Register Face: Upload File
 formRegUpload.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = regNameUp.value.trim();
+    const userDetails = getRegistrationUserDetails();
     const file = regFile.files[0];
 
-    if (!name || !file) {
-        alert('Please enter a name and select a photo.');
+    if (!userDetails.full_name || !file) {
+        showToast('Please enter Full Name and select a photo', 'error');
         return;
     }
 
     const btnSubmit = formRegUpload.querySelector('button[type="submit"]');
     const origText = btnSubmit.innerHTML;
     btnSubmit.disabled = true;
-    btnSubmit.textContent = 'Uploading & Processing...';
+    btnSubmit.textContent = 'Generating Code & Saving...';
 
     if (backendMode === 'server') {
         const formData = new FormData();
-        formData.append('name', name);
+        formData.append('full_name', userDetails.full_name);
+        formData.append('relation', userDetails.relation);
+        formData.append('phone', userDetails.phone);
+        formData.append('email', userDetails.email);
+        formData.append('notes', userDetails.notes);
         formData.append('file', file);
 
         fetch('/api/faces/upload', {
@@ -1104,20 +1487,20 @@ formRegUpload.addEventListener('submit', async (e) => {
             btnSubmit.innerHTML = origText;
 
             if (result.success) {
-                alert(`Successfully uploaded and registered ${name}!`);
-                regNameUp.value = '';
+                const code = result.face && result.face.photo_code ? ` (${result.face.photo_code})` : '';
+                showToast(`Uploaded & registered ${userDetails.full_name}${code}`, 'success');
+                clearRegistrationInputs();
                 regFile.value = '';
-                fileUploadLabel.textContent = 'Browse Files...';
+                resetUploadPreview();
                 loadServerFaces();
             } else {
-                alert('Failed to register: ' + result.message);
+                showToast(result.message || 'Failed to register photo', 'error');
             }
         })
-        .catch(err => {
+        .catch(() => {
             btnSubmit.disabled = false;
             btnSubmit.innerHTML = origText;
-            console.error('Upload registration error:', err);
-            alert('Server error occurred during upload.');
+            showToast('Server error occurred during upload', 'error');
         });
         return;
     }
@@ -1137,21 +1520,28 @@ formRegUpload.addEventListener('submit', async (e) => {
         }
 
         const avatarUrl = cropFaceToDataUrl(img, detection.detection.box);
-        browserFaces.push({
+        const photoCode = generatePhotoCode();
+        browserFaces.unshift({
             id: generateId(),
-            name,
+            name: userDetails.full_name,
+            full_name: userDetails.full_name,
+            relation: userDetails.relation,
+            phone: userDetails.phone,
+            email: userDetails.email,
+            notes: userDetails.notes,
+            photo_code: photoCode,
             added_at: formatTimestamp(),
             image_url: avatarUrl,
             descriptor: Array.from(detection.descriptor)
         });
         saveBrowserFaces();
 
-        alert(`Successfully uploaded and registered ${name}!`);
-        regNameUp.value = '';
+        showToast(`Uploaded & registered ${userDetails.full_name} (${photoCode})`, 'success');
+        clearRegistrationInputs();
         regFile.value = '';
-        fileUploadLabel.textContent = 'Browse Files...';
+        resetUploadPreview();
     } catch (err) {
-        alert('Failed to register: ' + err.message);
+        showToast(err.message || 'Upload failed', 'error');
     } finally {
         URL.revokeObjectURL(objectUrl);
         btnSubmit.disabled = false;
@@ -1160,23 +1550,34 @@ formRegUpload.addEventListener('submit', async (e) => {
 });
 
 function renderLogs(logs) {
-    if (logs.length === 0) {
+    allLogsCache = Array.isArray(logs) ? logs : [];
+    updateStats();
+
+    const filtered = activeLogFilter === 'all'
+        ? allLogsCache
+        : allLogsCache.filter(l => l.type === activeLogFilter);
+
+    if (filtered.length === 0) {
         logsContainer.innerHTML = `
             <div class="empty-state">
-                <p>No activity recorded yet.</p>
+                <p>${allLogsCache.length === 0 ? 'No activity recorded yet.' : 'No events match this filter.'}</p>
             </div>
         `;
         return;
     }
 
-    logsContainer.innerHTML = logs.map(log => `
-        <div class="log-item ${log.type}">
+    logsContainer.innerHTML = filtered.map(log => `
+        <div class="log-item ${escapeHTML(log.type)}">
             <div class="log-icon-wrapper">
                 ${getLogIcon(log.type)}
             </div>
             <div class="log-details">
                 <div class="log-message">${getLogMessage(log)}</div>
-                <div class="log-time">${log.time}</div>
+                <div class="log-time">
+                    <span>${escapeHTML(log.time)}</span>
+                    ${log.photo_code ? `<span class="log-code-badge">${escapeHTML(log.photo_code)}</span>` : ''}
+                </div>
+                ${log.justification ? `<div class="log-justification">${escapeHTML(log.justification)}</div>` : ''}
             </div>
             ${log.score > 0 ? `<div class="log-score">Score: ${log.score}</div>` : ''}
         </div>
@@ -1199,14 +1600,13 @@ function getLogIcon(type) {
                 <line x1="12" y1="17" x2="12.01" y2="17"/>
             </svg>
         `;
-    } else {
-        return `
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"/>
-                <path d="M12 8v4M12 16h.01"/>
-            </svg>
-        `;
     }
+    return `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M12 8v4M12 16h.01"/>
+        </svg>
+    `;
 }
 
 function getLogMessage(log) {
@@ -1220,18 +1620,17 @@ function getLogMessage(log) {
     return 'Doorbell event triggered';
 }
 
-// Play Sound and Vibrate Bell Icon
 function playChimeEffect() {
     bellSound.currentTime = 0;
-    bellSound.play().catch(err => console.log('Sound autoplay blocked:', err));
+    bellSound.play().catch(() => {});
 
     btnManualBell.classList.add('ringing');
-    setTimeout(() => {
-        btnManualBell.classList.remove('ringing');
-    }, 1800);
+    setTimeout(() => btnManualBell.classList.remove('ringing'), 1800);
 }
 
-// Helpers
+// ==========================================
+// UTILITY HELPERS
+// ==========================================
 function generateId() {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
         return window.crypto.randomUUID();
